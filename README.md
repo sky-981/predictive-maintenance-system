@@ -2,13 +2,26 @@
 
 [![ci](https://github.com/sky-981/predictive-maintenance-system/actions/workflows/ci.yml/badge.svg)](https://github.com/sky-981/predictive-maintenance-system/actions/workflows/ci.yml)
 
-This project uses NASA's simulated turbofan readings to estimate how many cycles an engine has left before failure. LightGBM predicts that number, called remaining useful life (RUL), a separate classifier scores 30-cycle failure risk, and an Isolation Forest flags unusual sensor behavior. The FastAPI app runs locally; there's no hosted deployment yet.
+Unplanned equipment breakdowns cause costly downtime, while fixed maintenance schedules either waste healthy operating life or miss early degradation. This project solves that gap with an end-to-end predictive maintenance platform built on NASA's simulated turbofan telemetry (FD001).
+
+## What this system does
+
+Instead of stopping at a training notebook, the platform connects modeling, serving, explanations, and monitoring in one local workflow:
+
+- **Predicts failure horizon and risk:** Estimates remaining useful life (RUL) with LightGBM, scores 30-cycle failure risk with a separate classifier, and flags unusual sensor behavior with Isolation Forest.
+- **Turns predictions into maintenance workflow:** An estimate of 20 cycles is only useful if an operator knows why and what to do next. The FastAPI service enforces six contiguous cycles of history, explains top sensor contributions with SHAP, opens deduplicated low-RUL alerts, and records operator verdicts (`real_issue` or `false_alarm`).
+- **Monitors input drift:** Compares incoming sensor windows against the FD001 training baseline using Evidently and stores drift reports in SQLite.
+- **Honest scope:** Trained and evaluated locally on public simulated C-MAPSS (`FD001`) data; there is no hosted deployment yet.
 
 ## Why this project
 
+Instead of stopping at a training notebook, the system connects modeling, serving, explanations, and monitoring in one workflow: 
 An estimate of 20 cycles is useful only if someone knows what to do with it. A late warning can mean a breakdown, but too many unnecessary warnings get ignored. That's why the demo saves predictions, opens alerts for low RUL estimates, explains top sensor contributions with SHAP, and lets an operator record what they found.
 
 ## Results
+- **Predicts failure horizon and risk:** Estimates remaining useful life (RUL) with LightGBM, scores 30-cycle failure risk with a separate classifier, and flags unusual sensor behavior with Isolation Forest.
+- **Turns numbers into operator workflow:** A raw estimate of 20 cycles is only useful if an operator knows why and what to do next. The FastAPI service enforces contiguous cycle history, explains top sensor contributions with SHAP, opens deduplicated alerts for low-RUL predictions, stores operator verdicts (`real_issue` or `false_alarm`), and monitors input sensor drift with Evidently.
+- **Honest scope:** Trained and evaluated locally on public simulated C-MAPSS (`FD001`) data; there is no hosted deployment yet.
 
 On the official **FD001 test set**, the tuned LightGBM model reduced RMSE from **20.10 to 19.05 cycles** (5.2%). Both models were frozen before the comparison, and each of the 100 test engines contributed one prediction at its last observed cycle.
 
