@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ['ruff', 'mypy', 'pytest', 'ipykernel']
+dev = ['ruff', 'mypy', 'pytest', 'ipykernel', 'httpx']
 postgres = ['psycopg[binary]']
 
 [tool.setuptools.packages.find]
