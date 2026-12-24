@@ -21,6 +21,7 @@ def test_health_reports_startup_artifacts(monkeypatch, model_available, pipeline
     monkeypatch.setenv("RUL_MODEL_URI", "models:/test@production")
     monkeypatch.setenv("FEATURE_PIPELINE_PATH", "test.pkl")
     monkeypatch.delenv("FAILURE_MODEL_URI", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     tracking = Mock()
     monkeypatch.setattr(main.mlflow, "set_tracking_uri", tracking)
     monkeypatch.setattr(main, "load_model", model_loader)
