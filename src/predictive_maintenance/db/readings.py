@@ -1,8 +1,10 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Engine, ForeignKey, create_engine, func, select
+from sqlalchemy import JSON, Engine, ForeignKey, UniqueConstraint, create_engine, func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+from predictive_maintenance.alerting.rules import alert_for_rul
 
 
 class Base(DeclarativeBase):
@@ -35,6 +37,20 @@ class StoredPrediction(Base):
     failure_prob: Mapped[float]
     anomaly_score: Mapped[float]
     shap_top: Mapped[list[dict]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+    __table_args__ = (UniqueConstraint("unit_id", "cycle"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    prediction_id: Mapped[int] = mapped_column(ForeignKey("predictions.id"))
+    unit_id: Mapped[int] = mapped_column(ForeignKey("equipment.unit_id"))
+    cycle: Mapped[int]
+    severity: Mapped[str]
+    recommended_action: Mapped[str]
+    status: Mapped[str] = mapped_column(default="open")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -92,3 +108,25 @@ def save_predictions(engine: Engine, predictions: list[StoredPrediction]) -> Non
     if predictions:
         with Session(engine) as session, session.begin():
             session.add_all(predictions)
+            session.flush()
+            for prediction in predictions:
+                decision = alert_for_rul(prediction.predicted_rul)
+                if decision is None:
+                    continue
+                severity, action = decision
+                # repeated scoring of one reading should not create another operator ticket
+                statement = insert(Alert).values(
+                    prediction_id=prediction.id, unit_id=prediction.unit_id,
+                    cycle=prediction.cycle, severity=severity, recommended_action=action,
+                    status="open",
+                )
+                session.execute(statement.on_conflict_do_update(
+                    index_elements=["unit_id", "cycle"],
+                    set_={
+                        "severity": statement.excluded.severity,
+                        "recommended_action": statement.excluded.recommended_action,
+                        "prediction_id": statement.excluded.prediction_id,
+                    },
+                    where=(Alert.status == "open") & (Alert.severity == "warning")
+                    & (statement.excluded.severity == "critical"),
+                ))
