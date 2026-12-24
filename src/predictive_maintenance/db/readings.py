@@ -63,6 +63,16 @@ class Feedback(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class DriftReport(Base):
+    __tablename__ = "drift_reports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    data_drift_score: Mapped[float]
+    prediction_drift_score: Mapped[float | None]
+    details: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 def open_reading_store(database_url: str) -> Engine:
     engine = create_engine(database_url)
     if engine.dialect.name != "sqlite":

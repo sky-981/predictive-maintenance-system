@@ -14,7 +14,7 @@ dependencies = [
     'scikit-learn',
     'lightgbm',
     'shap',
-    'evidently',
+    'evidently>=0.7.21,<0.8',
     'mlflow>=2.9,<4',
     'fastapi',
     'uvicorn',
