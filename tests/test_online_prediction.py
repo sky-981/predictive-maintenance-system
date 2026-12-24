@@ -1,11 +1,13 @@
 from unittest.mock import Mock
 
 import pandas as pd
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from predictive_maintenance.db.readings import (
+    Alert,
     Equipment,
     StoredPrediction,
     open_reading_store,
@@ -13,10 +15,12 @@ from predictive_maintenance.db.readings import (
 )
 from predictive_maintenance.features.engineer import FeatureConfig
 from predictive_maintenance.features.pipeline import FeaturePipeline
-from predictive_maintenance.serving.main import app
+from predictive_maintenance.serving.prediction import router
 
 
-def test_prediction_waits_for_contiguous_history_from_the_same_engine(tmp_path, monkeypatch):
+def test_prediction_waits_for_contiguous_history_from_the_same_engine(tmp_path):
+    app = FastAPI()
+    app.include_router(router)
     engine = open_reading_store(f"sqlite:///{(tmp_path / 'readings.db').as_posix()}")
     pipeline = FeaturePipeline()
     pipeline.config = FeatureConfig()
@@ -31,7 +35,7 @@ def test_prediction_waits_for_contiguous_history_from_the_same_engine(tmp_path, 
         {"feature": "cycle", "direction": "decreases_rul", "shap_value": -1.0},
     ]
     online = (engine, pipeline, rul, classifier, anomaly, explainer, "models:/demo/1")
-    monkeypatch.setattr(app.state, "online", online, raising=False)
+    app.state.online = online
     client = TestClient(app)
 
     def post(cycle, unit=1):
@@ -63,6 +67,7 @@ def test_prediction_waits_for_contiguous_history_from_the_same_engine(tmp_path, 
     anomaly.score.return_value = pd.Series(
         [0.6, 0.7], index=pd.MultiIndex.from_tuples([(1, 7), (2, 6)]),
     )
+    rul.predict.side_effect = [[9.0], [19.0], [9.0], [19.0], [9.0], [5.0]]
     batch = client.post("/api/predict/batch")
     assert batch.status_code == 200
     assert [(row["unit_id"], row["cycle"], row["insufficient_data"]) for row in batch.json()] == [
@@ -73,7 +78,19 @@ def test_prediction_waits_for_contiguous_history_from_the_same_engine(tmp_path, 
         assert [(row.unit_id, row.cycle) for row in saved] == [(1, 6), (1, 7), (2, 6)]
         assert all(row.model_version == "models:/demo/1" for row in saved)
         assert saved[-1].shap_top[0]["feature"] == "cycle"
-    monkeypatch.setattr(app.state, "online", None)
+        alerts = session.scalars(select(Alert).order_by(Alert.unit_id)).all()
+        assert [(row.unit_id, row.severity, row.status) for row in alerts] == [
+            (1, "critical", "open"), (2, "warning", "open"),
+        ]
+        assert [row.prediction_id for row in alerts] == [saved[1].id, saved[2].id]
+    assert client.post("/api/predict/batch").status_code == 200
+    with Session(engine) as session:
+        assert len(session.scalars(select(Alert)).all()) == 2
+    assert client.post("/api/predict/batch").status_code == 200
+    with Session(engine) as session:
+        alerts = session.scalars(select(Alert).order_by(Alert.unit_id)).all()
+        assert [row.severity for row in alerts] == ["critical", "critical"]
+    app.state.online = None
     assert post(8).status_code == 503
     assert client.post("/api/predict/batch").status_code == 503
     engine.dispose()
