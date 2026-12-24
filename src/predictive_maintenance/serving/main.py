@@ -13,6 +13,7 @@ from predictive_maintenance.db.readings import open_reading_store
 from predictive_maintenance.explain.shap_explainer import RULExplainer
 from predictive_maintenance.features.pipeline import FeaturePipeline
 from predictive_maintenance.models.anomaly import AnomalyDetector
+from predictive_maintenance.serving.feedback import router as feedback_router
 from predictive_maintenance.serving.prediction import router
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.model = None
     app.state.feature_pipeline = None
     app.state.online = None
+    app.state.database = None
     engine = None
     model_uri = os.environ.get("RUL_MODEL_URI", "models:/fd001-rul@production")
 
@@ -43,7 +45,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     classifier_uri = os.environ.get("FAILURE_MODEL_URI")
     app.state.online_requested = bool(classifier_uri)
-    if classifier_uri and app.state.model is not None and app.state.feature_pipeline is not None:
+    database_url = os.environ.get("DATABASE_URL")
+    if database_url or classifier_uri:
+        try:
+            engine = open_reading_store(database_url or "sqlite:///./predictive_maintenance.db")
+            app.state.database = engine
+        except Exception:
+            logger.exception("could not initialize the alert and prediction database")
+
+    if (
+        classifier_uri and engine is not None
+        and app.state.model is not None and app.state.feature_pipeline is not None
+    ):
         try:
             pinned_uri = model_uri
             if model_uri.startswith("models:/") and "@" in model_uri:
@@ -57,9 +70,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if not isinstance(anomaly, AnomalyDetector) or not hasattr(classifier, "predict_proba"):
                 raise ValueError("expected fitted anomaly detector and failure classifier")
             explainer = RULExplainer(rul)
-            engine = open_reading_store(os.environ.get(
-                "DATABASE_URL", "sqlite:///./predictive_maintenance.db",
-            ))
             app.state.online = (engine, app.state.feature_pipeline, rul, classifier, anomaly,
                                 explainer, pinned_uri)
         except Exception:
@@ -74,6 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Predictive Maintenance", lifespan=lifespan)
 app.include_router(router)
+app.include_router(feedback_router)
 
 
 @app.get("/api/health", responses={503: {"description": "Serving artifacts unavailable"}})
