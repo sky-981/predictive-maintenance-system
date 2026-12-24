@@ -54,6 +54,15 @@ class Alert(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class Feedback(Base):
+    __tablename__ = "feedback"
+
+    alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id"), primary_key=True)
+    verdict: Mapped[str]
+    note: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 def open_reading_store(database_url: str) -> Engine:
     engine = create_engine(database_url)
     if engine.dialect.name != "sqlite":
