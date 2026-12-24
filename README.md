@@ -1,10 +1,12 @@
 # Predictive Maintenance System
 
-This project uses NASA's simulated turbofan readings to estimate how many cycles an engine has left before failure. LightGBM predicts that number, called remaining useful life (RUL), and a separate Isolation Forest flags unusual sensor behavior. The FastAPI app runs locally; there's no hosted deployment yet.
+[![ci](https://github.com/sky-981/predictive-maintenance-system/actions/workflows/ci.yml/badge.svg)](https://github.com/sky-981/predictive-maintenance-system/actions/workflows/ci.yml)
+
+This project uses NASA's simulated turbofan readings to estimate how many cycles an engine has left before failure. LightGBM predicts that number, called remaining useful life (RUL), a separate classifier scores 30-cycle failure risk, and an Isolation Forest flags unusual sensor behavior. The FastAPI app runs locally; there's no hosted deployment yet.
 
 ## Why this project
 
-An estimate of 20 cycles is useful only if someone knows what to do with it. A late warning can mean a breakdown, but too many unnecessary warnings get ignored. That's why the demo saves predictions, opens alerts for low RUL estimates, and lets an operator record what they found.
+An estimate of 20 cycles is useful only if someone knows what to do with it. A late warning can mean a breakdown, but too many unnecessary warnings get ignored. That's why the demo saves predictions, opens alerts for low RUL estimates, explains top sensor contributions with SHAP, and lets an operator record what they found.
 
 ## Results
 
@@ -18,19 +20,27 @@ On the official **FD001 test set**, the tuned LightGBM model reduced RMSE from *
 
 The number I wouldn't skip: engine 41 had **18 cycles** left and the model predicted **71.06**. That's why the table includes the C-MAPSS score, which penalizes giving an engine too much time more than giving it too little. These results are for FD001 only.
 
+Validation checks on the supporting signals (20 held-out engines):
+
+- **30-cycle failure classifier:** `0.9576` PR-AUC and `90.8%` recall at the `0.50` cutoff (evaluated with PR-AUC and recall rather than accuracy due to class imbalance).
+- **Isolation Forest anomaly detector:** fit on the first 30 cycles of training engines; on `20/20` held-out engines, the late-life (`rul_raw <= 20`) median anomaly score was higher than early-life (`cycle <= 30`).
+
 ## How it works
 
 ```mermaid
 flowchart LR
-    Data["FD001 sensor readings"] --> Split["Split by engine"]
-    Split --> RUL["LightGBM: cycles left"]
-    Split --> Anomaly["Isolation Forest: unusual readings"]
-    RUL --> MLflow["MLflow: runs and models"]
+    Data["FD001 sensor readings"] --> Split["Split by unit_id"]
+    Split --> Train["LightGBM RUL + Classifier + Isolation Forest"]
+    Train --> MLflow["MLflow: runs & pinned models"]
+    MLflow --> API["FastAPI: /api/predict + SHAP"]
+    API --> DB["SQLite: readings, predictions, alerts"]
+    DB --> Feedback["Operator feedback: real_issue / false_alarm"]
+    DB --> Drift["Evidently sensor drift check"]
 ```
 
 - **Split by engine, not by row.** Cycles 50 and 51 from the same engine are likely to look alike. Putting one in training and the other in validation would make the model look better than it is on a new engine. The split is 80 training engines and 20 different validation engines.
 - **More features didn't clearly help.** The first baseline predicts the training average. The next two use LightGBM: one gets the current cycle and readings; the other also gets rolling averages, lags and slopes. The raw inputs won the tuning search across grouped folds within the 80 training engines, so that's what the tuned model uses.
-- **Anomaly score is a separate signal.** The forest fits on the first 30 cycles of the training engines. On all 20 held-out engines, the median score was higher near failure than early on. That was a sanity check, not a calibrated alert or probability of failure.
+- **Anomaly and failure scores are supporting signals.** Neither the Isolation Forest score nor the classifier output is a calibrated probability of failure.
 
 ## What the API does
 
@@ -41,7 +51,7 @@ flowchart LR
 | `POST /api/predict/batch` | Scores the latest stored reading for each active engine using the same rules. |
 | `POST /api/alerts/{id}/feedback` | Saves `real_issue` or `false_alarm` with an optional note and acknowledges the alert. A repeat submission doesn't overwrite the first verdict. |
 
-A completed prediction includes the RUL estimate, a 30-cycle failure score, an anomaly score, and the top SHAP contributions. SQLite stores the result and the model version. The failure score is not a calibrated probability, and SHAP explains what moved the estimate, not which part failed.
+A completed prediction includes the RUL estimate, a 30-cycle failure score, an anomaly score, and the top SHAP contributions. SQLite stores the result and the model version. SHAP explains what moved the estimate, not which physical part failed.
 
 Alerts use predicted RUL, not the classifier score: under 10 cycles is critical, 10 to under 30 is a warning, and 30 or more creates no alert. Replaying the same engine and cycle doesn't create another ticket. These cutoffs are for the demo.
 
@@ -86,9 +96,10 @@ $artifactRoot = ([uri]::new((Join-Path (Get-Location) 'mlartifacts'))).AbsoluteU
 
 ### Start the API
 
-From the repo root, with `MLFLOW_TRACKING_URI` still set to the local SQLite database, build the feature pipeline and anomaly detector, then train the classifier:
+From the repo root, with `MLFLOW_TRACKING_URI` set to the local SQLite database, build the feature pipeline and anomaly detector, then train the classifier:
 
 ```powershell
+$env:MLFLOW_TRACKING_URI = 'sqlite:///./mlflow.db'
 .\.venv\Scripts\python.exe -c "from pathlib import Path; from predictive_maintenance.features.pipeline import build_pipeline; build_pipeline(Path('data/raw/cmapss'), Path('models/feature_pipeline.pkl'))"
 .\.venv\Scripts\python.exe -c "from pathlib import Path; from predictive_maintenance.models.anomaly import build_anomaly_detector; build_anomaly_detector(Path('data/raw/cmapss'), Path('models/anomaly_detector.pkl'))"
 .\.venv\Scripts\python.exe -m predictive_maintenance.models.train_failure_classifier
@@ -97,6 +108,7 @@ From the repo root, with `MLFLOW_TRACKING_URI` still set to the local SQLite dat
 Replace the two run ID placeholders with IDs from your own MLflow database. The RUL example uses the tuned run so a fresh clone doesn't need a registry alias. Without an override, the app looks for `models:/fd001-rul@production`.
 
 ```powershell
+$env:MLFLOW_TRACKING_URI = 'sqlite:///./mlflow.db'
 $env:RUL_MODEL_URI = 'runs:/<tuned-run-id>/model'
 $env:FAILURE_MODEL_URI = 'runs:/<classifier-run-id>/model'
 $env:DATABASE_URL = 'sqlite:///./predictive_maintenance.db'
@@ -105,6 +117,15 @@ $env:DATABASE_URL = 'sqlite:///./predictive_maintenance.db'
 
 Open [the local API docs](http://127.0.0.1:8000/docs) and check `/api/health` first. To try online scoring, POST six consecutive readings from one engine with `unit_id`, `cycle`, three `op_settings`, and 21 `sensors` in dataset column order. The first five requests build history; the sixth can return a prediction. Then try batch scoring against your stored readings. The app database is separate from MLflow's database.
 
+### Check sensor drift
+
+Compare recent sensor readings against the FD001 training split using Evidently (stores results in `drift_reports`):
+
+```powershell
+$env:DATABASE_URL = 'sqlite:///./drift-demo.db'
+.\.venv\Scripts\python.exe -m predictive_maintenance.monitoring.drift --simulate
+```
+
 ## Where to start in the code
 
 - [Exploratory notebook](notebooks/00_eda.ipynb): sensor trends and engine lifetimes.
@@ -112,9 +133,16 @@ Open [the local API docs](http://127.0.0.1:8000/docs) and check `/api/health` fi
 - [Tuning](src/predictive_maintenance/models/tune_rul.py) and [error analysis](src/predictive_maintenance/evaluation/error_analysis.py): how models are compared and where they miss.
 - [Anomaly detector](src/predictive_maintenance/models/anomaly.py): the separate early-life reference model.
 - [Prediction routes](src/predictive_maintenance/serving/prediction.py) and [operator feedback](src/predictive_maintenance/serving/feedback.py): how scores and verdicts reach SQLite.
+- [Drift monitor](src/predictive_maintenance/monitoring/drift.py): Evidently sensor drift comparison against training readings.
+
+## Limitations
+
+- Trained and evaluated only on the public NASA C-MAPSS `FD001` simulated dataset.
+- RUL predictions are point estimates without confidence intervals.
+- The local persistence store currently requires SQLite and has no operator authentication.
 
 ## What's next
 
-- Add Evidently drift checks and a small Streamlit dashboard for predictions, alerts, and operator feedback. Drift should prompt a review, not automatically replace the model.
-- Harden and deploy the demo. The current API is meant for local use and does not authenticate operators.
-
+- Add a drift review flag (`retrain_recommended`) and prediction drift checks. Drift should prompt a review, not automatically replace the model.
+- Add read endpoints and a Streamlit dashboard for fleet health, alerts, SHAP explanations, and operator feedback.
+- Harden error handling and prepare deployment.
