@@ -15,6 +15,11 @@ from predictive_maintenance.data.split import apply_unit_split, assert_no_unit_o
 from predictive_maintenance.db.readings import DriftReport, active_histories, open_reading_store
 
 MIN_ROWS = 50
+REVIEW_THRESHOLD = 0.30
+
+
+def retrain_recommended(drift_share: float) -> bool:
+    return drift_share > REVIEW_THRESHOLD
 
 
 def record_drift(
@@ -42,6 +47,8 @@ def record_drift(
                 "source": source,
                 "reference_rows": len(reference),
                 "current_rows": len(current),
+                "retrain_recommended": retrain_recommended(share),
+                "review_threshold": REVIEW_THRESHOLD,
                 "report": report,
             },
         )
@@ -84,6 +91,8 @@ if __name__ == "__main__":
             engine, Path("data/raw/cmapss"), args.window_cycles, simulate=args.simulate,
         )
         print(f"Saved drift report {report_id}: {score:.1%} of sensor columns flagged")
+        if retrain_recommended(score):
+            print("Review recommended: check the data window before deciding whether to retrain.")
     except ValueError as exc:
         parser.exit(2, f"{exc}\n")
     finally:
