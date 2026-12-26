@@ -9,6 +9,7 @@ from fastapi import FastAPI, Response, status
 from mlflow.lightgbm import load_model as load_lightgbm_model
 from mlflow.pyfunc import load_model
 
+from predictive_maintenance.core.errors import register_error_handlers
 from predictive_maintenance.db.readings import open_reading_store
 from predictive_maintenance.explain.shap_explainer import RULExplainer
 from predictive_maintenance.features.pipeline import FeaturePipeline
@@ -83,6 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Predictive Maintenance", lifespan=lifespan)
+register_error_handlers(app)
 app.include_router(router)
 app.include_router(feedback_router)
 
