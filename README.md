@@ -154,8 +154,17 @@ $env:DATABASE_URL = 'sqlite:///./drift-demo.db'
 - RUL predictions are point estimates without confidence intervals.
 - The local persistence store currently requires SQLite and has no operator authentication.
 
+## Start the local stack together
+
+Once the model artifacts and run IDs from **Start the API** are ready, stop any manually started services. Keep `RUL_MODEL_URI` and `FAILURE_MODEL_URI` set, then run from the repo root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-local.ps1
+```
+
+The script starts [MLflow](http://127.0.0.1:5000), [FastAPI](http://127.0.0.1:8000/docs), and the [operator dashboard](http://127.0.0.1:8501) on localhost. Ctrl+C stops the stack. Add `-SmokeTest` to check startup and stop immediately. If a service fails to start, check its log in `.local-run/`. The demo stays local; don't expose it to the network without authentication.
+
 ## What's next
 
-- Add a drift review flag (`retrain_recommended`) and prediction drift checks. Drift should prompt a review, not automatically replace the model.
-- Add read endpoints and a Streamlit dashboard for fleet health, alerts, SHAP explanations, and operator feedback.
-- Harden error handling and prepare deployment.
+- Prediction drift is still unmeasured. The dashboard shows sensor drift and a review recommendation, not an automatic retrain.
+- Verify package builds in CI and record a complete operator walkthrough. There is no hosted deployment yet.
