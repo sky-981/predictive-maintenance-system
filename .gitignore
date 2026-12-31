@@ -2,6 +2,7 @@
 .env
 mlflow.db
 mlartifacts/
+.local-run/
 mlflow-server*.log
 data/raw/
 models/*.pkl
@@ -13,3 +14,5 @@ __pycache__/
 .mypy_cache/
 .ipynb_checkpoints/
 *.egg-info/
+/dist/
+/build/
