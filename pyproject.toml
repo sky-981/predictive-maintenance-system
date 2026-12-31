@@ -9,7 +9,7 @@ description = 'Predictive maintenance platform for RUL prediction.'
 readme = 'README.md'
 requires-python = '>=3.11'
 dependencies = [
-    'pandas',
+    'pandas>=2.3,<3',
     'numpy',
     'scikit-learn',
     'lightgbm',
@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ['ruff', 'mypy', 'pytest', 'ipykernel', 'httpx']
+dev = ['ruff', 'mypy', 'pytest', 'ipykernel', 'httpx', 'build']
 postgres = ['psycopg[binary]']
 
 [tool.setuptools.packages.find]
