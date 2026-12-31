@@ -15,5 +15,22 @@ jobs:
           python-version: "3.11"
       - run: pip install -e ".[dev]"
       - run: ruff check .
-      - run: mypy src/
+      - run: mypy src ui
       - run: pytest
+      - name: Build source archive and wheel
+        run: python -m build
+      - name: Smoke-test the installed wheel
+        run: |
+          target="$(mktemp -d)"
+          python -m pip install --no-deps --target "$target" dist/*.whl
+          cd "$target"
+          python - <<'PY'
+          from pathlib import Path
+
+          from predictive_maintenance.monitoring import drift
+          from predictive_maintenance.serving import main
+
+          for module in (drift, main):
+              assert Path(module.__file__).is_relative_to(Path.cwd())
+          assert main.app.title
+          PY
